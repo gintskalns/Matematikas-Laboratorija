@@ -1,0 +1,54 @@
+name: Publish Matemātikas laboratorija
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.version.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: gintskalns/parabolas-darbnica
+          ref: main
+          persist-credentials: false
+      - id: version
+        name: Compare published revision with source main
+        run: |
+          sha=$(git rev-parse HEAD)
+          published=$(curl -fsSL --max-time 20 https://gintskalns.github.io/Matematikas-Laboratorija/revision.txt || true)
+          if [ "$published" = "$sha" ]; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.version.outputs.changed == 'true'
+        name: Verify and stage both workshops
+        run: |
+          node tools/build_workshop.cjs --check
+          python3 tools/check_csp.py
+          mkdir -p site/matricu-darbnica
+          cp index.html site/
+          cp matricu-darbnica/index.html site/matricu-darbnica/
+          git rev-parse HEAD > site/revision.txt
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.version.outputs.changed == 'true'
+        with:
+          path: site
+  deploy:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: publish
