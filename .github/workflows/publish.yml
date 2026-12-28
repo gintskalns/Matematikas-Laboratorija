@@ -25,7 +25,7 @@ jobs:
       allowed: ${{ steps.stage.outputs.allowed }}
     steps:
       - name: Check out publisher
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -34,7 +34,7 @@ jobs:
         run: python3 release.py select
       - name: Check out only the selected source commit
         if: steps.select.outputs.allowed == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: gintskalns/parabolas-darbnica
           ref: ${{ steps.select.outputs.sha }}
@@ -54,7 +54,7 @@ jobs:
         run: python3 release.py stage "$SOURCE_SHA"
       - id: upload
         if: steps.stage.outputs.allowed == 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           name: ${{ env.PACKAGE }}
           path: site
@@ -70,7 +70,7 @@ jobs:
       url: ${{ steps.publish.outputs.page_url }}
     steps:
       - name: Download this run's Pages artifact for inspection
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
           merge-multiple: true
@@ -86,7 +86,7 @@ jobs:
           curl -fsS --max-time 20 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/release.py" -o release.py
           echo "$PUBLISHER_HASH  release.py" | sha256sum --check --strict
           python3 release.py deploy-check "$SOURCE_SHA" "$PACKAGE_HASH"
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
         id: publish
         if: steps.verify.outputs.allowed == 'true'
         with:
