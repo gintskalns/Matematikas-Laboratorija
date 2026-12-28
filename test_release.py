@@ -14,6 +14,44 @@ import release
 S, OTHER = "a" * 40, "b" * 40
 OK = dict(status="completed", conclusion="success")
 
+# Required steps observed in parabolas-darbnica Practice checks #340.
+# Keep this fixture independent of the publisher. Review changes against source CI.
+SOURCE_STEPS = {
+    "practice": (
+        "Run actions/checkout@v4",
+        "Run actions/setup-node@v4",
+        "Check that index.html matches its sources",
+        "Check CSP for both workshops",
+        "Run node --test",
+        "Cache the Chromium headless shell",
+        "Install Playwright and Chromium",
+        "Check lesson storage, step grading and privacy in Chromium",
+        "Check adaptive practice in Chromium",
+        "Check graph labels in Chromium",
+        "Save workshop screenshots",
+        "Check cart square-root explanations in Chromium",
+        "Check mobile coefficient controls with the graph",
+        "Check the hyperbola determinant lesson",
+        "Check hyperbola and line intersections in both modes",
+        "Check shifted hyperbola practice in Chromium",
+        "Check both hyperbola sketch layouts in Chromium",
+        "Check student-entered equations in Chromium",
+        "Check rational-function life examples in Chromium",
+        "Run actions/upload-artifact@v4",
+        "Run actions/upload-artifact@v4",
+        "Run actions/upload-artifact@v4",
+        "Measure graph units in Chromium",
+        "Check worked examples and hyperbola quadrant practice in Chromium",
+    ),
+    "bread": (
+        "Run actions/checkout@v4",
+        "Run actions/setup-node@v4",
+        "Cache the Chromium headless shell",
+        "Install Playwright and Chromium",
+        "Run every bread check",
+    ),
+}
+
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
@@ -26,8 +64,8 @@ class ReleaseTests(unittest.TestCase):
         self.runs = [self.run]
         self.jobs = [
             dict(name=name, run_id=45, run_attempt=2, head_sha=S, head_branch="main",
-                 steps=[dict(name=step, **OK) for step in release.REQUIRED[name]], **OK)
-            for name in ("practice", "bread")
+                 steps=[dict(name=step, **OK) for step in steps], **OK)
+            for name, steps in SOURCE_STEPS.items()
         ]
         self.enterContext(patch.object(release, "read", side_effect=self.read))
 
@@ -77,6 +115,22 @@ class ReleaseTests(unittest.TestCase):
                 self.assertIn("Missing required", release.decision(S))
         self.jobs.pop()
         self.assertIn("Missing job bread", release.decision(S))
+
+    def test_each_source_job_is_required(self):
+        for job in self.jobs:
+            name = job["name"]
+            with self.subTest(missing=name):
+                with patch.object(self, "jobs", [other for other in self.jobs if other is not job]):
+                    self.assertEqual(release.decision(S), f"Missing job {name}")
+
+    def test_each_source_step_is_required(self):
+        # Remove one occurrence at a time, including CSP and repeated uploads.
+        for job in self.jobs:
+            name, steps = job["name"], job["steps"]
+            for i, step in enumerate(steps):
+                with self.subTest(job=name, step=step["name"], index=i):
+                    with patch.dict(job, steps=steps[:i] + steps[i + 1:]):
+                        self.assertEqual(release.decision(S), f"Missing required step in {name}")
 
     def test_partial_or_inconsistent_api(self):
         for broken in ({"total_count": 1, "jobs": []}, {}, {"jobs": self.jobs}):
