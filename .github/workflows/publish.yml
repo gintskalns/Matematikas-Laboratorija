@@ -9,43 +9,58 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  PACKAGE: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+
 jobs:
   build:
+    # Old re-runs and dispatches against a feature branch cannot publish.
+    if: github.ref == 'refs/heads/main' && github.run_attempt == '1'
     runs-on: ubuntu-latest
     outputs:
-      changed: ${{ steps.version.outputs.changed }}
-      artifact_name: ${{ steps.version.outputs.artifact_name }}
+      sha: ${{ steps.select.outputs.sha }}
+      publisher_hash: ${{ steps.select.outputs.publisher_hash }}
+      package_hash: ${{ steps.stage.outputs.package_hash }}
+      artifact_id: ${{ steps.upload.outputs.artifact_id }}
+      allowed: ${{ steps.stage.outputs.allowed }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out publisher
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: select
+        name: Select a verified main commit
+        run: python3 release.py select
+      - name: Check out only the selected source commit
+        if: steps.select.outputs.allowed == 'true'
+        uses: actions/checkout@v4
         with:
           repository: gintskalns/parabolas-darbnica
-          ref: main
+          ref: ${{ steps.select.outputs.sha }}
+          path: source
           persist-credentials: false
-      - id: version
-        name: Compare published revision with source main
-        run: |
-          # Keep artifact names unique across attempts of the same workflow run.
-          echo "artifact_name=github-pages-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-          sha=$(git rev-parse HEAD)
-          published=$(curl -fsSL --max-time 20 https://gintskalns.github.io/Matematikas-Laboratorija/revision.txt || true)
-          if [ "$published" = "$sha" ]; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.version.outputs.changed == 'true'
-        name: Verify and stage both workshops
+      - name: Check generated HTML and both content security policies
+        if: steps.select.outputs.allowed == 'true'
+        working-directory: source
         run: |
           node tools/build_workshop.cjs --check
           python3 tools/check_csp.py
-          mkdir -p site/matricu-darbnica
-          cp index.html site/
-          cp matricu-darbnica/index.html site/matricu-darbnica/
-          git rev-parse HEAD > site/revision.txt
-      - uses: actions/upload-pages-artifact@v3
-        if: steps.version.outputs.changed == 'true'
+      - id: stage
+        name: Stage exact Git bytes and recheck main and CI
+        if: steps.select.outputs.allowed == 'true'
+        env:
+          SOURCE_SHA: ${{ steps.select.outputs.sha }}
+        run: python3 release.py stage "$SOURCE_SHA"
+      - id: upload
+        if: steps.stage.outputs.allowed == 'true'
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: ${{ steps.version.outputs.artifact_name }}
+          name: ${{ env.PACKAGE }}
           path: site
   deploy:
     needs: build
-    if: needs.build.outputs.changed == 'true'
+    if: needs.build.result == 'success' && needs.build.outputs.allowed == 'true' && needs.build.outputs.artifact_id != ''
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -54,7 +69,25 @@ jobs:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
     steps:
+      - name: Download this run's Pages artifact for inspection
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          merge-multiple: true
+          path: download
+      - id: verify
+        name: Verify the archive and recheck main and CI before deployment
+        env:
+          SOURCE_SHA: ${{ needs.build.outputs.sha }}
+          PUBLISHER_HASH: ${{ needs.build.outputs.publisher_hash }}
+          PACKAGE_HASH: ${{ needs.build.outputs.package_hash }}
+        # Use the same public publisher code without granting checkout permissions.
+        run: |
+          curl -fsS --max-time 20 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/release.py" -o release.py
+          echo "$PUBLISHER_HASH  release.py" | sha256sum --check --strict
+          python3 release.py deploy-check "$SOURCE_SHA" "$PACKAGE_HASH"
       - uses: actions/deploy-pages@v4
         id: publish
+        if: steps.verify.outputs.allowed == 'true'
         with:
-          artifact_name: ${{ needs.build.outputs.artifact_name }}
+          artifact_name: ${{ env.PACKAGE }}
