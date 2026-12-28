@@ -1,0 +1,37 @@
+name: Publisher checks
+
+on:
+  pull_request:
+    branches: [main]
+    # Also check PRs retargeted to main.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  publisher-checks:
+    name: publisher-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # For pull_request, checkout defaults to GitHub's temporary merge commit.
+      - name: Check out the PR merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the merge commit
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Check Python version and syntax
+        run: |
+          python3 --version
+          # Python 3.12+ makes unittest exit with code 5 on an empty suite.
+          python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))'
+          python3 -m py_compile release.py test_release.py
+
+      - name: Run offline publisher tests
+        run: python3 -B -m unittest -v test_release
